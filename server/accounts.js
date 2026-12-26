@@ -44,6 +44,7 @@ const csv = (rows, name) => new Response('\ufeff' + (rows.length ? [Object.keys(
 const FILES = {
   visits: 'SELECT day, type, a AS side_a, b AS side_b, winner, country, device, source FROM events ORDER BY id DESC LIMIT 20000',
   ideas: 'SELECT id, day, text, status, votes FROM ideas ORDER BY id DESC LIMIT 20000',
+  suggestions: 'SELECT n.at, n.page, n.text, u.email AS from_account, n.done FROM notes n LEFT JOIN users u ON u.id = n.user ORDER BY n.id DESC LIMIT 20000',
   'test-results': 'SELECT * FROM runs ORDER BY id',
   customers: 'SELECT u.name, u.email, u.joined, u.seen AS last_login, u.notify AS wants_paid_fights, (SELECT COUNT(*) FROM fights f WHERE f.user = u.id) AS fights, (SELECT COUNT(*) FROM senders s WHERE s.user = u.id) AS ideas FROM users u WHERE owner = 0 ORDER BY u.id DESC LIMIT 20000',
 };
@@ -59,6 +60,7 @@ async function stats(db, days) {
     sources: top('source'), countries: top('country'), devices: top('device'), people: [PEOPLE],
     totals: ['SELECT COUNT(*) accounts, COALESCE(SUM(notify), 0) notify, COALESCE(SUM(joined >= ?), 0) fresh FROM users WHERE owner = 0', iso(-days * DAY)],
     ideas: ["SELECT id, day, text, status, votes FROM ideas WHERE status != 'hidden' ORDER BY status = 'new' DESC, votes DESC, id DESC LIMIT 50"],
+    notes: ['SELECT n.id, n.at, n.page, n.text, u.name, u.email FROM notes n LEFT JOIN users u ON u.id = n.user WHERE n.done = 0 ORDER BY n.id DESC LIMIT 50'],
     tests: ['SELECT ai, COUNT(*) n, SUM(worked) worked, ROUND(AVG(m_total), 1) marks, ROUND(AVG(seconds), 1) seconds, ROUND(SUM(cost_usd), 2) cost FROM runs GROUP BY ai ORDER BY 1.0 * SUM(worked) / COUNT(*) DESC, seconds'] };
   const names = Object.keys(list), out = await db.batch(names.map(k => list[k].length > 1 ? db.prepare(list[k][0]).bind(...list[k].slice(1)) : db.prepare(list[k][0])));
   return { zone, today: day(0), from, open: await setting(db, 'ideas') !== 'off', google: await setting(db, 'google') ?? '', ...Object.fromEntries(names.map((k, i) => [k, out[i].results])) };
@@ -102,7 +104,7 @@ export async function accounts(req, db, path, b, side) {
     if (path === 'me/notify') { await one('UPDATE users SET notify = ? WHERE id = ?', b.on === true ? 1 : 0, u.id).run(); return json({ ok: true }); }
     if (path === 'me/delete') {
       if (u.owner) return json({ error: 'The owner account stays' }, 400);
-      await db.batch(['fights', 'items', 'senders', 'sessions'].map(t => one(`DELETE FROM ${t} WHERE user = ?`, u.id)).concat(one('DELETE FROM users WHERE id = ?', u.id))); return json({ ok: true }, 200, cookie('', 0));
+      await db.batch(['fights', 'items', 'senders', 'sessions'].map(t => one(`DELETE FROM ${t} WHERE user = ?`, u.id)).concat(one('UPDATE notes SET user = NULL WHERE user = ?', u.id), one('DELETE FROM users WHERE id = ?', u.id))); return json({ ok: true }, 200, cookie('', 0));
     }
     return json({ error: 'Not found' }, 404);
   }
@@ -112,6 +114,7 @@ export async function accounts(req, db, path, b, side) {
   if (get && path === 'owner/file' && Object.hasOwn(FILES, q.get('name'))) return csv(await rows(FILES[q.get('name')]), q.get('name'));
   if (get) return json({ error: 'Not found' }, 404);
   if (path === 'owner/idea' && ['live', 'hidden'].includes(b.status)) { await one('UPDATE ideas SET status = ? WHERE id = ?', b.status, Number(b.id) || 0).run(); return json({ ok: true }); }
+  if (path === 'owner/note') { await one('UPDATE notes SET done = 1 WHERE id = ?', Number(b.id) || 0).run(); return json({ ok: true }); }
   if (path === 'owner/settings') {
     const set = []; if (b.zone) { try { new Intl.DateTimeFormat('en', { timeZone: b.zone }); } catch { return json({ error: 'Unknown time zone' }, 400); } set.push(one(PUT, 'zone', b.zone)); }
     if (typeof b.open === 'boolean') set.push(one(PUT, 'ideas', b.open ? 'on' : 'off'));

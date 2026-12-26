@@ -60,6 +60,13 @@ export default {
         const u = await user(req, db); if (u) await db.prepare('INSERT INTO senders SELECT MAX(id), ? FROM ideas WHERE visitor = ? AND text = ?').bind(u.id, who, text).run();
         return json({ ok: true });
       }
+      // The suggestions box. These go to the owner only and are never shown on the site.
+      if (path === 'suggest') {
+        const text = String(b.text ?? '').trim(); if (text.length < 3 || text.length > 1500) return json({ error: 'Between 3 and 1,500 letters' }, 400);
+        if (await count(db, 'SELECT COUNT(*) n FROM notes WHERE day = ? AND visitor = ?', day, who) >= 5 || await count(db, 'SELECT COUNT(*) n FROM notes WHERE day = ?', day) >= 300) return json({ error: 'Enough for today' }, 429);
+        const u = await user(req, db); await db.prepare('INSERT INTO notes (at, day, visitor, user, page, text) VALUES (?,?,?,?,?,?)').bind(now, day, who, u?.id ?? null, String(b.page ?? '').slice(0, 60), text).run();
+        return json({ ok: true });
+      }
       if (path === 'vote') {
         const r = await db.prepare("INSERT OR IGNORE INTO votes SELECT id, ? FROM ideas WHERE id = ? AND status = 'live'").bind(who, Number(b.id) || 0).run();
         if (!r.meta.changes) return json({ error: 'Already voted' }, 409);
