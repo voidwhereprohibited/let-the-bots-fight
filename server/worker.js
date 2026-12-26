@@ -13,6 +13,7 @@ async function visitor(req, db, day) {
   }
   return hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(k + req.headers.get('CF-Connecting-IP') + req.headers.get('User-Agent'))));
 }
+const open = async db => await db.prepare("SELECT value FROM settings WHERE name = 'ideas'").first('value') !== 'off';   // the owner can close the idea box
 const count = (db, sql, ...v) => db.prepare(sql).bind(...v).first('n');
 
 // Every hour the results table is refreshed from the results file on the website, so there is only one place to update.
@@ -29,7 +30,7 @@ export default {
   async fetch(req, env) {
     const url = new URL(req.url), path = url.pathname.replace(/^\/api\//, ''), db = env.DB, now = new Date().toISOString(), day = now.slice(0, 10);
     try {
-      if (req.method === 'GET' && path === 'ideas') return json((await db.prepare("SELECT id, text, votes FROM ideas WHERE status = 'live' ORDER BY votes DESC, id LIMIT 30").all()).results, 200, 'public, max-age=20');
+      if (req.method === 'GET' && path === 'ideas') return json({ open: await open(db), ideas: (await db.prepare("SELECT id, text, votes FROM ideas WHERE status = 'live' ORDER BY votes DESC, id LIMIT 30").all()).results }, 200, 'public, max-age=20');
       if (req.method === 'GET' && path === 'results') return json((await db.prepare('SELECT * FROM runs ORDER BY id LIMIT 5000').all()).results, 200, 'public, max-age=300');
       if (req.method !== 'POST') return json({ error: 'Not found' }, 404);
       if (req.headers.get('Origin') !== url.origin) return json({ error: 'Not allowed' }, 403);
@@ -47,6 +48,7 @@ export default {
       }
       if (path === 'ideas') {
         const text = String(b.text ?? '').replace(/\s+/g, ' ').trim();
+        if (!await open(db)) return json({ error: 'Closed for now' }, 403);
         if (text.length < 12 || text.length > 400) return json({ error: 'Between 12 and 400 letters' }, 400);
         if (await count(db, 'SELECT COUNT(*) n FROM ideas WHERE day = ? AND visitor = ?', day, who) >= 3 || await count(db, 'SELECT COUNT(*) n FROM ideas WHERE day = ?', day) >= 300) return json({ error: 'Enough for today' }, 429);
         await db.prepare('INSERT INTO ideas (at, day, visitor, text) VALUES (?,?,?,?)').bind(now, day, who, text).run();
