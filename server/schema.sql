@@ -1,5 +1,5 @@
 CREATE TABLE IF NOT EXISTS runs (id INTEGER PRIMARY KEY, day TEXT, ai TEXT, model TEXT, job TEXT, emergency TEXT, try TEXT, worked INTEGER, reason TEXT, saved INTEGER, out_of INTEGER, m_result INTEGER, m_quality INTEGER, m_speed INTEGER, m_total INTEGER, seconds REAL, cost_usd REAL, tokens INTEGER);
-CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY, at TEXT NOT NULL, day TEXT NOT NULL, visitor TEXT NOT NULL, type TEXT NOT NULL, a TEXT, b TEXT, winner TEXT, country TEXT, device TEXT, source TEXT);
+CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY, at TEXT NOT NULL, day TEXT NOT NULL, visitor TEXT NOT NULL, type TEXT NOT NULL, a TEXT, b TEXT, winner TEXT, country TEXT, device TEXT, source TEXT, host INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS events_day ON events(day, visitor);
 CREATE TABLE IF NOT EXISTS ideas (id INTEGER PRIMARY KEY, at TEXT NOT NULL, day TEXT NOT NULL, visitor TEXT NOT NULL, text TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'new', votes INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS ideas_status ON ideas(status, votes);
@@ -15,3 +15,6 @@ CREATE TABLE IF NOT EXISTS items (id INTEGER PRIMARY KEY, user INTEGER NOT NULL,
 CREATE INDEX IF NOT EXISTS items_user ON items(user, id);
 CREATE TABLE IF NOT EXISTS senders (idea INTEGER PRIMARY KEY, user INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY, at TEXT NOT NULL, day TEXT NOT NULL, visitor TEXT NOT NULL, user INTEGER, page TEXT, text TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS orders (id TEXT PRIMARY KEY, user INTEGER, at TEXT NOT NULL, a TEXT, b TEXT, situation TEXT, status TEXT NOT NULL DEFAULT 'unpaid', kind TEXT, paid_at TEXT, session TEXT UNIQUE, payment TEXT, tries INTEGER NOT NULL DEFAULT 0, started TEXT, fight TEXT, cost REAL NOT NULL DEFAULT 0, done_at TEXT);
+CREATE INDEX IF NOT EXISTS orders_status ON orders(status, paid_at);
+CREATE INDEX IF NOT EXISTS orders_user ON orders(user, at);

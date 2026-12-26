@@ -1,4 +1,5 @@
 // Logins, the customer's own page and the owner's back end. Everything under owner/ checks the owner flag here, on the server.
+import { orders, told } from './orders.js';
 const enc = new TextEncoder(), DAY = 864e5, iso = (ms = 0) => new Date(Date.now() + ms).toISOString();
 export const hash = async t => [...new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(t)))].map(x => x.toString(16).padStart(2, '0')).join('');
 const json = (body, status = 200, headers = {}) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...headers } });
@@ -42,9 +43,10 @@ export function localDay(zone, n) {
 const cell = v => { let t = String(v ?? ''); if (/^[=+\-@\t\r]/.test(t) && isNaN(t)) t = "'" + t; return `"${t.replaceAll('"', '""')}"`; };
 const csv = (rows, name) => new Response('\ufeff' + (rows.length ? [Object.keys(rows[0]), ...rows.map(Object.values)].map(r => r.map(cell).join(',')).join('\r\n') : '"Nothing here yet"'), { headers: { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="bots-fight-${name}.csv"`, 'Cache-Control': 'no-store' } });
 const FILES = {
-  visits: 'SELECT day, type, a AS side_a, b AS side_b, winner, country, device, source FROM events ORDER BY id DESC LIMIT 20000',
+  visits: 'SELECT day, type, a AS side_a, b AS side_b, winner, country, device, source, host AS likely_bot FROM events ORDER BY id DESC LIMIT 20000',
   ideas: 'SELECT id, day, text, status, votes FROM ideas ORDER BY id DESC LIMIT 20000',
   suggestions: 'SELECT n.at, n.page, n.text, u.email AS from_account, n.done FROM notes n LEFT JOIN users u ON u.id = n.user ORDER BY n.id DESC LIMIT 20000',
+  orders: "SELECT o.id, o.at AS ordered, o.paid_at, o.status, o.kind, CASE WHEN o.kind = 'stripe' THEN 5 ELSE 0 END AS paid_usd, ROUND(o.cost, 2) AS ai_cost_usd, o.a, o.b, u.email, o.payment AS stripe_payment FROM orders o LEFT JOIN users u ON u.id = o.user WHERE o.status != 'unpaid' ORDER BY o.at DESC LIMIT 20000",
   'test-results': 'SELECT * FROM runs ORDER BY id',
   customers: 'SELECT u.name, u.email, u.joined, u.seen AS last_login, u.notify AS wants_paid_fights, (SELECT COUNT(*) FROM fights f WHERE f.user = u.id) AS fights, (SELECT COUNT(*) FROM senders s WHERE s.user = u.id) AS ideas FROM users u WHERE owner = 0 ORDER BY u.id DESC LIMIT 20000',
 };
@@ -53,17 +55,20 @@ const PEOPLE = 'SELECT u.id, u.name, u.email, u.joined, u.seen, u.notify, (SELEC
 async function stats(db, days) {
   const zone = await setting(db, 'zone') ?? 'America/Detroit', all = days === 365, { sql: D, gap } = localDay(zone, all ? days : days * 2);
   const day = n => new Date(Date.now() + gap * 6e4 - n * DAY).toISOString().slice(0, 10), from = day(days - 1), before = day(days * 2 - 1);
-  const top = c => [`SELECT COALESCE(${c}, '') k, COUNT(DISTINCT ${D} || visitor) n FROM events WHERE ${D} >= ? AND type = 'visit' GROUP BY 1 ORDER BY n DESC LIMIT 8`, from];
-  const list = { daily: [`SELECT ${D} day, COUNT(DISTINCT visitor) visitors, SUM(type = 'pick') picks, SUM(type = 'fight') fights, SUM(type = 'bracket') brackets FROM events WHERE ${D} >= ? GROUP BY 1`, from],
-    previous: [`SELECT COUNT(DISTINCT ${D} || visitor) visitors, SUM(type = 'pick') picks, SUM(type = 'fight') fights, SUM(type = 'bracket') brackets FROM events WHERE ${D} >= ? AND ${D} < ?`, all ? '9999' : before, from],
-    picks: [`SELECT a, b, COUNT(*) n FROM events WHERE ${D} >= ? AND type = 'pick' GROUP BY a, b`, from], hours: [`SELECT CAST(strftime('%H', at, '${gap} minutes') AS INTEGER) k, COUNT(*) n FROM events WHERE ${D} >= ? AND type IN ('visit', 'pick') GROUP BY 1`, from],
+  const top = c => [`SELECT COALESCE(${c}, '') k, COUNT(DISTINCT ${D} || visitor) n FROM events WHERE host = 0 AND ${D} >= ? AND type = 'visit' GROUP BY 1 ORDER BY n DESC LIMIT 8`, from];
+  const list = { daily: [`SELECT ${D} day, COUNT(DISTINCT visitor) visitors, SUM(type = 'pick') picks, SUM(type = 'fight') fights, SUM(type = 'bracket') brackets FROM events WHERE host = 0 AND ${D} >= ? GROUP BY 1`, from],
+    previous: [`SELECT COUNT(DISTINCT ${D} || visitor) visitors, SUM(type = 'pick') picks, SUM(type = 'fight') fights, SUM(type = 'bracket') brackets FROM events WHERE host = 0 AND ${D} >= ? AND ${D} < ?`, all ? '9999' : before, from],
+    picks: [`SELECT a, b, COUNT(*) n FROM events WHERE host = 0 AND ${D} >= ? AND type = 'pick' GROUP BY a, b`, from], hours: [`SELECT CAST(strftime('%H', at, '${gap} minutes') AS INTEGER) k, COUNT(*) n FROM events WHERE host = 0 AND ${D} >= ? AND type IN ('visit', 'pick') GROUP BY 1`, from],
     sources: top('source'), countries: top('country'), devices: top('device'), people: [PEOPLE],
+    bots: [`SELECT COUNT(DISTINCT ${D} || visitor) n FROM events WHERE host = 1 AND ${D} >= ?`, from],
     totals: ['SELECT COUNT(*) accounts, COALESCE(SUM(notify), 0) notify, COALESCE(SUM(joined >= ?), 0) fresh FROM users WHERE owner = 0', iso(-days * DAY)],
     ideas: ["SELECT id, day, text, status, votes FROM ideas WHERE status != 'hidden' ORDER BY status = 'new' DESC, votes DESC, id DESC LIMIT 50"],
+    orders: ["SELECT o.id, o.at, o.a, o.b, o.situation, o.status, o.kind, o.paid_at, o.payment, ROUND(o.cost, 2) cost, u.name, u.email FROM orders o LEFT JOIN users u ON u.id = o.user WHERE o.status != 'unpaid' ORDER BY o.status IN ('delivered', 'refunded'), o.paid_at DESC LIMIT 40"],
+    sales: ["SELECT COUNT(*) sold, ROUND(COALESCE(SUM(cost), 0), 2) cost FROM orders WHERE kind = 'stripe' AND status NOT IN ('unpaid', 'refund', 'refunded')"],
     notes: ['SELECT n.id, n.at, n.page, n.text, u.name, u.email FROM notes n LEFT JOIN users u ON u.id = n.user WHERE n.done = 0 ORDER BY n.id DESC LIMIT 50'],
     tests: ['SELECT ai, COUNT(*) n, SUM(worked) worked, ROUND(AVG(m_total), 1) marks, ROUND(AVG(seconds), 1) seconds, ROUND(SUM(cost_usd), 2) cost FROM runs GROUP BY ai ORDER BY 1.0 * SUM(worked) / COUNT(*) DESC, seconds'] };
   const names = Object.keys(list), out = await db.batch(names.map(k => list[k].length > 1 ? db.prepare(list[k][0]).bind(...list[k].slice(1)) : db.prepare(list[k][0])));
-  return { zone, today: day(0), from, open: await setting(db, 'ideas') !== 'off', google: await setting(db, 'google') ?? '', ...Object.fromEntries(names.map((k, i) => [k, out[i].results])) };
+  return { zone, today: day(0), from, open: await setting(db, 'ideas') !== 'off', google: await setting(db, 'google') ?? '', shop: await setting(db, 'shop') ?? 'off', credit: JSON.parse(await setting(db, 'credit') ?? 'null'), ...Object.fromEntries(names.map((k, i) => [k, out[i].results])) };
 }
 
 // Answers one request, or returns null when the address isn't one of ours.
@@ -89,12 +94,14 @@ export async function accounts(req, db, path, b, side) {
     return json({ owner: true }, 200, await start(db, o));
   }
   if (!get && path === 'auth/out') { const t = token(req); if (t) await one('DELETE FROM sessions WHERE hash = ?', await hash(t)).run(); return json({ ok: true }, 200, cookie('', 0)); }
-  if (!/^(me|owner)(\/|$)/.test(path)) return null;
+  if (!/^((me|owner)(\/|$)|shop$)/.test(path)) return null;
 
-  const u = await user(req, db); if (!u) return json({ error: 'Please log in' }, 401);
+  const u = await user(req, db); if (path === 'shop') return orders(req, db, path, b, u); if (!u) return json({ error: 'Please log in' }, 401);
+  if (path.startsWith('owner') && !u.owner) return json({ error: 'Not found' }, 404);
+  const order = await orders(req, db, path, b, u); if (order) return order;
   if (path.startsWith('me')) {
     const FIGHTS = 'SELECT at, kind, a, b, winner FROM fights WHERE user = ? ORDER BY id DESC LIMIT 500', IDEAS = 'SELECT i.day, i.text, i.status, i.votes FROM senders s JOIN ideas i ON i.id = s.idea WHERE s.user = ? ORDER BY i.id DESC LIMIT 200';
-    if (get && path === 'me') return json({ joined: u.joined, notify: !!u.notify, fights: await rows(FIGHTS, u.id), ideas: await rows(IDEAS, u.id), items: await rows('SELECT id, at, title, body FROM items WHERE user = ? ORDER BY id DESC LIMIT 200', u.id) });
+    if (get && path === 'me') return json({ joined: u.joined, notify: !!u.notify, fights: await rows(FIGHTS, u.id), ideas: await rows(IDEAS, u.id), orders: (await rows("SELECT id, at, a, b, situation, status FROM orders WHERE user = ? AND status != 'unpaid' ORDER BY at DESC LIMIT 200", u.id)).map(o => ({ ...o, status: told(o.status) })), items: await rows('SELECT id, at, title, body FROM items WHERE user = ? ORDER BY id DESC LIMIT 200', u.id) });
     if (get && path === 'me/fights') return csv((await rows(FIGHTS, u.id)).map(f => ({ when: f.at, kind: f.kind, red_corner: f.a, blue_corner: f.b, winner: f.winner })), 'my-fights');
     if (get) return json({ error: 'Not found' }, 404);
     if (path === 'me/fight') {
@@ -104,12 +111,14 @@ export async function accounts(req, db, path, b, side) {
     if (path === 'me/notify') { await one('UPDATE users SET notify = ? WHERE id = ?', b.on === true ? 1 : 0, u.id).run(); return json({ ok: true }); }
     if (path === 'me/delete') {
       if (u.owner) return json({ error: 'The owner account stays' }, 400);
+      if (await one("SELECT COUNT(*) n FROM orders WHERE user = ? AND status IN ('paid', 'making', 'ready', 'stuck', 'refund')", u.id).first('n')) return json({ error: 'You have an order on the way. You can delete your account once it\'s finished' }, 409);
+      // A payment record has to stay for taxes, but without the person or what they wrote.
+      await db.batch([one("DELETE FROM orders WHERE user = ? AND status = 'unpaid'", u.id), one('UPDATE orders SET user = NULL, situation = NULL, fight = NULL WHERE user = ?', u.id)]);
       await db.batch(['fights', 'items', 'senders', 'sessions'].map(t => one(`DELETE FROM ${t} WHERE user = ?`, u.id)).concat(one('UPDATE notes SET user = NULL WHERE user = ?', u.id), one('DELETE FROM users WHERE id = ?', u.id))); return json({ ok: true }, 200, cookie('', 0));
     }
     return json({ error: 'Not found' }, 404);
   }
 
-  if (!u.owner) return json({ error: 'Not found' }, 404);
   if (get && path === 'owner/stats') return json(await stats(db, [1, 7, 30, 365].includes(+q.get('days')) ? +q.get('days') : 7));
   if (get && path === 'owner/file' && Object.hasOwn(FILES, q.get('name'))) return csv(await rows(FILES[q.get('name')]), q.get('name'));
   if (get) return json({ error: 'Not found' }, 404);

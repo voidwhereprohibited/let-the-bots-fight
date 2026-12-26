@@ -1,6 +1,7 @@
 // The small server behind letthebotsfight.xyz/api. It counts visits and fights, and keeps visitors' ideas and votes.
 // It never stores an internet address, and a name only for people who make an account (accounts.js). The daily key behind the visitor code is replaced and deleted each day.
 import { accounts, user } from './accounts.js';
+import { credit, shop, stripe, work } from './orders.js';
 const AIS = ['gpt', 'claude', 'gemini', 'grok', 'deepseek'], TYPES = ['visit', 'pick', 'fight', 'bracket'];
 const json = (body, status = 200, cache = 'no-store') => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': cache } });
 const side = s => typeof s === 'string' && s && s.split('+').length <= 2 && s.split('+').every(x => AIS.includes(x)) ? s : null;
@@ -14,6 +15,10 @@ async function visitor(req, db, day) {
   }
   return hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(k + req.headers.get('CF-Connecting-IP') + req.headers.get('User-Agent'))));
 }
+// Networks that rent out servers. A visit from one is usually a program, though a few people on a VPN look the same, so it's kept and counted apart.
+// Apple's private relay runs through Cloudflare, Akamai and Fastly, so those stay out of this list.
+const HOSTS = new Set([16509, 14618, 15169, 396982, 8075, 14061, 16276, 24940, 213230, 51167, 40021, 12876, 63949, 20473, 31898, 45102, 37963, 132203, 45090, 9009, 64286, 60781, 30633, 7203, 396362, 212238, 60068]);
+const hosted = cf => +(HOSTS.has(cf?.asn) || /hosting|data ?cent|\bcloud\b|\bservers?\b|\bvps\b|coloc/i.test(cf?.asOrganization ?? ''));
 const open = async db => await db.prepare("SELECT value FROM settings WHERE name = 'ideas'").first('value') !== 'off';   // the owner can close the idea box
 const count = (db, sql, ...v) => db.prepare(sql).bind(...v).first('n');
 
@@ -27,14 +32,16 @@ async function load(db) {
 }
 
 export default {
-  scheduled: (event, env) => load(env.DB),
+  // Once an hour: the results table and the AI credit check. Every five minutes: the next paid fight.
+  scheduled: (event, env) => event.cron === '7 * * * *' ? Promise.all([load(env.DB), credit(env)]) : work(env),
   async fetch(req, env) {
     const url = new URL(req.url), path = url.pathname.replace(/^\/api\//, ''), db = env.DB, now = new Date().toISOString(), day = now.slice(0, 10);
     try {
-      if (req.method === 'GET' && path === 'ideas') return json({ open: await open(db), login: !!await db.prepare("SELECT value FROM settings WHERE name = 'google'").first('value'), ideas: (await db.prepare("SELECT id, text, votes FROM ideas WHERE status = 'live' ORDER BY votes DESC, id LIMIT 30").all()).results }, 200, 'public, max-age=20');
+      if (req.method === 'GET' && path === 'ideas') return json({ open: await open(db), login: !!await db.prepare("SELECT value FROM settings WHERE name = 'google'").first('value'), shop: await shop(db) === 'on', ideas: (await db.prepare("SELECT id, text, votes FROM ideas WHERE status = 'live' ORDER BY votes DESC, id LIMIT 30").all()).results }, 200, 'public, max-age=20');
       if (req.method === 'GET' && path === 'results') return json((await db.prepare('SELECT * FROM runs ORDER BY id LIMIT 5000').all()).results, 200, 'public, max-age=300');
       if (req.method === 'GET') return await accounts(req, db, path, {}, side) ?? json({ error: 'Not found' }, 404);
       if (req.method !== 'POST') return json({ error: 'Not found' }, 404);
+      if (path === 'stripe') return await stripe(req, env);   // comes from Stripe, not our page, so its signature is checked instead
       // Some phone browsers hide the Origin; then the browser's own Sec-Fetch-Site says if our page sent this. Other sites can't fake it.
       const from = req.headers.get('Origin') ?? 'null'; if (from !== url.origin && !(from === 'null' && req.headers.get('Sec-Fetch-Site') === 'same-origin')) return json({ error: 'Not allowed' }, 403);
       const raw = await req.text(); if (raw.length > (path === 'owner/deliver' ? 60000 : 5000)) return json({ error: 'Too long' }, 413);
@@ -48,7 +55,7 @@ export default {
         let source = null; try { source = new URL(b.from).hostname.replace(/^www\./, '').slice(0, 80); } catch { /* typed the address, or the site didn't say */ }
         if (source === url.hostname) source = null;
         const device = /Mobi|Android|iPhone/i.test(req.headers.get('User-Agent')) ? 'phone' : /iPad|Tablet/i.test(req.headers.get('User-Agent')) ? 'tablet' : 'computer';
-        await db.prepare('INSERT INTO events (at, day, visitor, type, a, b, winner, country, device, source) VALUES (?,?,?,?,?,?,?,?,?,?)').bind(now, day, who, b.type, side(b.a), side(b.b), side(b.winner), req.cf?.country ?? null, device, source).run();
+        await db.prepare('INSERT INTO events (at, day, visitor, type, a, b, winner, country, device, source, host) VALUES (?,?,?,?,?,?,?,?,?,?,?)').bind(now, day, who, b.type, side(b.a), side(b.b), side(b.winner), req.cf?.country ?? null, device, source, hosted(req.cf)).run();
         return json({ ok: true });
       }
       if (path === 'ideas') {
