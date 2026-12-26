@@ -68,7 +68,7 @@ async function stats(db, days) {
     notes: ['SELECT n.id, n.at, n.page, n.text, u.name, u.email FROM notes n LEFT JOIN users u ON u.id = n.user WHERE n.done = 0 ORDER BY n.id DESC LIMIT 50'],
     tests: ['SELECT ai, COUNT(*) n, SUM(worked) worked, ROUND(AVG(m_total), 1) marks, ROUND(AVG(seconds), 1) seconds, ROUND(SUM(cost_usd), 2) cost FROM runs GROUP BY ai ORDER BY 1.0 * SUM(worked) / COUNT(*) DESC, seconds'] };
   const names = Object.keys(list), out = await db.batch(names.map(k => list[k].length > 1 ? db.prepare(list[k][0]).bind(...list[k].slice(1)) : db.prepare(list[k][0])));
-  return { zone, today: day(0), from, open: await setting(db, 'ideas') !== 'off', google: await setting(db, 'google') ?? '', shop: await setting(db, 'shop') ?? 'off', credit: JSON.parse(await setting(db, 'credit') ?? 'null'), ...Object.fromEntries(names.map((k, i) => [k, out[i].results])) };
+  return { zone, today: day(0), from, open: await setting(db, 'ideas') !== 'off', google: await setting(db, 'google') ?? '', shop: await setting(db, 'shop') ?? 'off', credit: JSON.parse(await setting(db, 'credit') ?? 'null'), progress: JSON.parse(await setting(db, 'progress') ?? 'null'), ...Object.fromEntries(names.map((k, i) => [k, out[i].results])) };
 }
 
 // Answers one request, or returns null when the address isn't one of ours.
