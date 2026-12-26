@@ -7,18 +7,18 @@ const JUDGE = (s, x, y) => `You are one of three judges. Two AIs each wrote a pl
 const plan = j => { if (!Array.isArray(j.steps) || j.steps.length < 3 || j.steps.length > 8) throw new Error('bad steps'); return { idea: text(j.idea, 300), steps: j.steps.map(s => ({ do: text(s.do, 500), why: text(s.why, 400) })), risk: text(j.risk, 600) }; };
 const marks = j => Object.fromEntries(['one', 'two'].map(k => [k, { works: mark(j[k].works), quality: mark(j[k].quality), risk: mark(j[k].risk), say: text(j[k].say, 400) }]));
 
-async function ask(ai, prompt, read, key, spent, go) {
+async function ask(model, prompt, read, key, spent, go) {
   let last; for (let i = 0; i < 2; i++) try {
-    const t = Date.now(), r = await go('https://openrouter.ai/api/v1/chat/completions', { method: 'POST', signal: AbortSignal.timeout(150000), headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' }, body: JSON.stringify({ model: MODELS[ai], messages: [{ role: 'user', content: prompt }], max_tokens: 3500, usage: { include: true }, reasoning: { effort: 'low' } }) });
-    if (!r.ok) throw new Error(`${ai} ${r.status}`); const d = await r.json(); spent.cost += d.usage?.cost ?? 0; const s = d.choices?.[0]?.message?.content ?? '';
+    const t = Date.now(), r = await go('https://openrouter.ai/api/v1/chat/completions', { method: 'POST', signal: AbortSignal.timeout(150000), headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' }, body: JSON.stringify({ model, messages: [{ role: 'user', content: prompt }], max_tokens: 3500, usage: { include: true }, reasoning: { effort: 'low' } }) });
+    if (!r.ok) throw new Error(String(r.status)); const d = await r.json(); spent.cost += d.usage?.cost ?? 0; const s = d.choices?.[0]?.message?.content ?? '';
     return { ...read(JSON.parse(s.slice(s.indexOf('{'), s.lastIndexOf('}') + 1))), secs: Math.round((Date.now() - t) / 100) / 10 };
-  } catch (e) { last = new Error(`${ai}: ${e.message}`); }
+  } catch (e) { last = new Error(`${model}: ${e.message}`); }
   throw last;
 }
-export async function fight(o, key, spent = { cost: 0 }, go = fetch) {
-  const [a, b] = await Promise.all([o.a, o.b].map(ai => ask(ai, PLAN(o.situation), plan, key, spent, go))), bare = ({ secs, ...p }) => p;
+export async function fight(o, key, spent = { cost: 0 }, go = fetch, models = MODELS) {
+  const [a, b] = await Promise.all([o.a, o.b].map(ai => ask(models[ai], PLAN(o.situation), plan, key, spent, go))), bare = ({ secs, ...p }) => p;
   // The middle judge reads them the other way round, so going first is no advantage overall.
-  const judges = await Promise.all(Object.keys(MODELS).filter(x => x !== o.a && x !== o.b).map(async (ai, i) => { const m = await ask(ai, JUDGE(o.situation, ...i === 1 ? [bare(b), bare(a)] : [bare(a), bare(b)]), marks, key, spent, go); return { ai, a: i === 1 ? m.two : m.one, b: i === 1 ? m.one : m.two }; }));
+  const judges = await Promise.all(Object.keys(models).filter(x => x !== o.a && x !== o.b).map(async (ai, i) => { const m = await ask(models[ai], JUDGE(o.situation, ...i === 1 ? [bare(b), bare(a)] : [bare(a), bare(b)]), marks, key, spent, go); return { ai, a: i === 1 ? m.two : m.one, b: i === 1 ? m.one : m.two }; }));
   const sum = (s, k) => judges.reduce((n, j) => n + (k ? j[s][k] : j[s].works + j[s].quality + j[s].risk), 0), gap = sum('a') - sum('b') || sum('a', 'works') - sum('b', 'works');
   return { day: new Date().toISOString().slice(0, 10), plans: { a, b }, judges, total: { a: sum('a'), b: sum('b') }, winner: gap > 0 ? o.a : gap < 0 ? o.b : null };
 }

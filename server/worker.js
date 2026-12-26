@@ -1,7 +1,7 @@
 // The small server behind letthebotsfight.xyz/api. It counts visits and fights, and keeps visitors' ideas and votes.
 // It never stores an internet address, and a name only for people who make an account (accounts.js). The daily key behind the visitor code is replaced and deleted each day.
 import { accounts, user } from './accounts.js';
-import { credit, shop, stripe, work } from './orders.js';
+import { credit, shop, work } from './orders.js';
 const AIS = ['gpt', 'claude', 'gemini', 'grok', 'deepseek'], TYPES = ['visit', 'pick', 'fight', 'bracket'];
 const json = (body, status = 200, cache = 'no-store') => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': cache } });
 const side = s => typeof s === 'string' && s && s.split('+').length <= 2 && s.split('+').every(x => AIS.includes(x)) ? s : null;
@@ -32,21 +32,20 @@ async function load(db) {
 }
 
 export default {
-  // Once an hour: the results table and the AI credit check. Every five minutes: the next paid fight.
+  // Once an hour: the results table and the AI credit check. Every five minutes: new holds, late orders and the next fight.
   scheduled: (event, env) => event.cron === '7 * * * *' ? Promise.all([load(env.DB), credit(env)]) : work(env),
   async fetch(req, env) {
     const url = new URL(req.url), path = url.pathname.replace(/^\/api\//, ''), db = env.DB, now = new Date().toISOString(), day = now.slice(0, 10);
     try {
-      if (req.method === 'GET' && path === 'ideas') return json({ open: await open(db), login: !!await db.prepare("SELECT value FROM settings WHERE name = 'google'").first('value'), shop: await shop(db) === 'on', ideas: (await db.prepare("SELECT id, text, votes FROM ideas WHERE status = 'live' ORDER BY votes DESC, id LIMIT 30").all()).results }, 200, 'public, max-age=20');
+      if (req.method === 'GET' && path === 'ideas') return json({ open: await open(db), login: !!await db.prepare("SELECT value FROM settings WHERE name = 'google'").first('value'), shop: await shop(env) === 'on', ideas: (await db.prepare("SELECT id, text, votes FROM ideas WHERE status = 'live' ORDER BY votes DESC, id LIMIT 30").all()).results }, 200, 'public, max-age=20');
       if (req.method === 'GET' && path === 'results') return json((await db.prepare('SELECT * FROM runs ORDER BY id LIMIT 5000').all()).results, 200, 'public, max-age=300');
-      if (req.method === 'GET') return await accounts(req, db, path, {}, side) ?? json({ error: 'Not found' }, 404);
+      if (req.method === 'GET') return await accounts(req, env, path, {}, side) ?? json({ error: 'Not found' }, 404);
       if (req.method !== 'POST') return json({ error: 'Not found' }, 404);
-      if (path === 'stripe') return await stripe(req, env);   // comes from Stripe, not our page, so its signature is checked instead
       // Some phone browsers hide the Origin; then the browser's own Sec-Fetch-Site says if our page sent this. Other sites can't fake it.
       const from = req.headers.get('Origin') ?? 'null'; if (from !== url.origin && !(from === 'null' && req.headers.get('Sec-Fetch-Site') === 'same-origin')) return json({ error: 'Not allowed' }, 403);
       const raw = await req.text(); if (raw.length > (path === 'owner/deliver' ? 60000 : 5000)) return json({ error: 'Too long' }, 413);
       const b = JSON.parse(raw); if (!b || typeof b !== 'object') throw new SyntaxError();
-      const ours = await accounts(req, db, path, b, side); if (ours) return ours;
+      const ours = await accounts(req, env, path, b, side); if (ours) return ours;
       const who = await visitor(req, db, day);
 
       if (path === 'event') {
