@@ -35,7 +35,8 @@ export default {
       if (req.method === 'GET' && path === 'results') return json((await db.prepare('SELECT * FROM runs ORDER BY id LIMIT 5000').all()).results, 200, 'public, max-age=300');
       if (req.method === 'GET') return await accounts(req, db, path, {}, side) ?? json({ error: 'Not found' }, 404);
       if (req.method !== 'POST') return json({ error: 'Not found' }, 404);
-      if (req.headers.get('Origin') !== url.origin) return json({ error: 'Not allowed' }, 403);
+      // Some phone browsers hide the Origin; then the browser's own Sec-Fetch-Site says if our page sent this. Other sites can't fake it.
+      const from = req.headers.get('Origin') ?? 'null'; if (from !== url.origin && !(from === 'null' && req.headers.get('Sec-Fetch-Site') === 'same-origin')) return json({ error: 'Not allowed' }, 403);
       const raw = await req.text(); if (raw.length > (path === 'owner/deliver' ? 60000 : 5000)) return json({ error: 'Too long' }, 413);
       const b = JSON.parse(raw); if (!b || typeof b !== 'object') throw new SyntaxError();
       const ours = await accounts(req, db, path, b, side); if (ours) return ours;
