@@ -75,6 +75,9 @@ export async function accounts(req, db, path, b, side) {
     const u = await one('SELECT * FROM users WHERE sub = ?', c.sub).first();
     // The owner came in by the one-time link and is now tying their Google login to the back end.
     if (b.connect === true && me?.owner && !me.sub) { await db.batch([one('UPDATE users SET owner = 1 WHERE id = ?', u.id), one('DELETE FROM sessions WHERE user = ?', me.id), one('DELETE FROM users WHERE id = ?', me.id)]); u.owner = 1; }
+    // The very first owner login: the address saved privately in the database becomes the owner, once.
+    const first = await setting(db, 'owner_email');
+    if (!u.owner && email && first && email.toLowerCase() === first.toLowerCase()) { await db.batch([one('DELETE FROM sessions WHERE user IN (SELECT id FROM users WHERE owner = 1 AND sub IS NULL)'), one('DELETE FROM users WHERE owner = 1 AND sub IS NULL'), one('UPDATE users SET owner = 1 WHERE id = ?', u.id), one("DELETE FROM settings WHERE name = 'owner_email'")]); u.owner = 1; }
     return json({ owner: !!u.owner }, 200, await start(db, u.id));
   }
   if (!get && path === 'auth/link') {
