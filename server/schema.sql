@@ -1,0 +1,7 @@
+CREATE TABLE IF NOT EXISTS runs (id INTEGER PRIMARY KEY, day TEXT, ai TEXT, model TEXT, job TEXT, emergency TEXT, try TEXT, worked INTEGER, reason TEXT, saved INTEGER, out_of INTEGER, m_result INTEGER, m_quality INTEGER, m_speed INTEGER, m_total INTEGER, seconds REAL, cost_usd REAL, tokens INTEGER);
+CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY, at TEXT NOT NULL, day TEXT NOT NULL, visitor TEXT NOT NULL, type TEXT NOT NULL, a TEXT, b TEXT, winner TEXT, country TEXT, device TEXT, source TEXT);
+CREATE INDEX IF NOT EXISTS events_day ON events(day, visitor);
+CREATE TABLE IF NOT EXISTS ideas (id INTEGER PRIMARY KEY, at TEXT NOT NULL, day TEXT NOT NULL, visitor TEXT NOT NULL, text TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'new', votes INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS ideas_status ON ideas(status, votes);
+CREATE TABLE IF NOT EXISTS votes (idea INTEGER NOT NULL, visitor TEXT NOT NULL, PRIMARY KEY (idea, visitor)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS keys (day TEXT PRIMARY KEY, key TEXT NOT NULL);

@@ -4,6 +4,7 @@
 
 | Column | Meaning |
 |---|---|
+| day | When it was tested |
 | ai, model | The AI and the exact version tested |
 | job, emergency | The kind of work, and the story it was tested with |
 | try | `fight` is the first try, used in the game. `second try` is a repeat |

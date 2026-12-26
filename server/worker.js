@@ -1,0 +1,64 @@
+// The small server behind letthebotsfight.xyz/api. It counts visits and fights, and keeps visitors' ideas and votes.
+// It never stores a name or an internet address. The daily key behind the visitor code is replaced and deleted each day.
+const AIS = ['gpt', 'claude', 'gemini', 'grok', 'deepseek'], TYPES = ['visit', 'pick', 'fight', 'bracket'];
+const json = (body, status = 200, cache = 'no-store') => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': cache } });
+const side = s => typeof s === 'string' && s && s.split('+').length <= 2 && s.split('+').every(x => AIS.includes(x)) ? s : null;
+const hex = b => [...new Uint8Array(b)].slice(0, 10).map(x => x.toString(16).padStart(2, '0')).join('');
+
+async function visitor(req, db, day) {
+  let k = await db.prepare('SELECT key FROM keys WHERE day = ?').bind(day).first('key');
+  if (!k) {
+    await db.batch([db.prepare('INSERT OR IGNORE INTO keys VALUES (?, ?)').bind(day, crypto.randomUUID()), db.prepare('DELETE FROM keys WHERE day < ?').bind(day)]);
+    k = await db.prepare('SELECT key FROM keys WHERE day = ?').bind(day).first('key');
+  }
+  return hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(k + req.headers.get('CF-Connecting-IP') + req.headers.get('User-Agent'))));
+}
+const count = (db, sql, ...v) => db.prepare(sql).bind(...v).first('n');
+
+// Every hour the results table is refreshed from the results file on the website, so there is only one place to update.
+const CSV = 'https://raw.githubusercontent.com/voidwhereprohibited/let-the-bots-fight/main/data/results.csv';
+export const rows = csv => csv.trim().split('\n').slice(1).map(l => l.slice(1, -1).split('","').map(v => v.replaceAll('""', '"')));
+async function load(db) {
+  const r = await fetch(CSV); if (!r.ok) return; const l = rows(await r.text()); if (!l.length || l.some(x => x.length !== 17)) throw new Error('The results file has changed shape');
+  const add = db.prepare('INSERT INTO runs (day, ai, model, job, emergency, try, worked, reason, saved, out_of, m_result, m_quality, m_speed, m_total, seconds, cost_usd, tokens) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
+  await db.batch([db.prepare('DELETE FROM runs'), ...l.map(x => add.bind(...x.map((v, i) => i === 6 ? +(v === 'yes') : v === '' ? null : i > 7 ? +v : v)))]);
+}
+
+export default {
+  scheduled: (event, env) => load(env.DB),
+  async fetch(req, env) {
+    const url = new URL(req.url), path = url.pathname.replace(/^\/api\//, ''), db = env.DB, now = new Date().toISOString(), day = now.slice(0, 10);
+    try {
+      if (req.method === 'GET' && path === 'ideas') return json((await db.prepare("SELECT id, text, votes FROM ideas WHERE status = 'live' ORDER BY votes DESC, id LIMIT 30").all()).results, 200, 'public, max-age=20');
+      if (req.method === 'GET' && path === 'results') return json((await db.prepare('SELECT * FROM runs ORDER BY id LIMIT 5000').all()).results, 200, 'public, max-age=300');
+      if (req.method !== 'POST') return json({ error: 'Not found' }, 404);
+      if (req.headers.get('Origin') !== url.origin) return json({ error: 'Not allowed' }, 403);
+      const raw = await req.text(); if (raw.length > 2000) return json({ error: 'Too long' }, 413);
+      const b = JSON.parse(raw), who = await visitor(req, db, day);
+
+      if (path === 'event') {
+        if (!TYPES.includes(b.type) || /bot|crawl|spider|headless/i.test(req.headers.get('User-Agent') ?? 'bot')) return json({ ok: true });
+        if (await count(db, 'SELECT COUNT(*) n FROM events WHERE day = ? AND visitor = ?', day, who) >= 200) return json({ ok: true });
+        let source = null; try { source = new URL(b.from).hostname.replace(/^www\./, '').slice(0, 80); } catch { /* typed the address, or the site didn't say */ }
+        if (source === url.hostname) source = null;
+        const device = /Mobi|Android|iPhone/i.test(req.headers.get('User-Agent')) ? 'phone' : /iPad|Tablet/i.test(req.headers.get('User-Agent')) ? 'tablet' : 'computer';
+        await db.prepare('INSERT INTO events (at, day, visitor, type, a, b, winner, country, device, source) VALUES (?,?,?,?,?,?,?,?,?,?)').bind(now, day, who, b.type, side(b.a), side(b.b), side(b.winner), req.cf?.country ?? null, device, source).run();
+        return json({ ok: true });
+      }
+      if (path === 'ideas') {
+        const text = String(b.text ?? '').replace(/\s+/g, ' ').trim();
+        if (text.length < 12 || text.length > 400) return json({ error: 'Between 12 and 400 letters' }, 400);
+        if (await count(db, 'SELECT COUNT(*) n FROM ideas WHERE day = ? AND visitor = ?', day, who) >= 3 || await count(db, 'SELECT COUNT(*) n FROM ideas WHERE day = ?', day) >= 300) return json({ error: 'Enough for today' }, 429);
+        await db.prepare('INSERT INTO ideas (at, day, visitor, text) VALUES (?,?,?,?)').bind(now, day, who, text).run();
+        return json({ ok: true });
+      }
+      if (path === 'vote') {
+        const r = await db.prepare("INSERT OR IGNORE INTO votes SELECT id, ? FROM ideas WHERE id = ? AND status = 'live'").bind(who, Number(b.id) || 0).run();
+        if (!r.meta.changes) return json({ error: 'Already voted' }, 409);
+        await db.prepare('UPDATE ideas SET votes = votes + 1 WHERE id = ?').bind(Number(b.id)).run();
+        return json({ ok: true });
+      }
+      return json({ error: 'Not found' }, 404);
+    } catch (e) { return json({ error: e instanceof SyntaxError ? 'Bad request' : 'Something went wrong' }, e instanceof SyntaxError ? 400 : 500); }
+  },
+};
