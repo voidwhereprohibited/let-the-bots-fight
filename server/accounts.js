@@ -56,8 +56,8 @@ async function stats(db, days) {
   const zone = await setting(db, 'zone') ?? 'America/Detroit', all = days === 365, { sql: D, gap } = localDay(zone, all ? days : days * 2);
   const day = n => new Date(Date.now() + gap * 6e4 - n * DAY).toISOString().slice(0, 10), from = day(days - 1), before = day(days * 2 - 1);
   const top = c => [`SELECT COALESCE(${c}, '') k, COUNT(DISTINCT ${D} || visitor) n FROM events WHERE host = 0 AND ${D} >= ? AND type = 'visit' GROUP BY 1 ORDER BY n DESC LIMIT 8`, from];
-  const list = { daily: [`SELECT ${D} day, COUNT(DISTINCT visitor) visitors, SUM(type = 'pick') picks, SUM(type = 'fight') fights, SUM(type = 'bracket') brackets FROM events WHERE host = 0 AND ${D} >= ? GROUP BY 1`, from],
-    previous: [`SELECT COUNT(DISTINCT ${D} || visitor) visitors, SUM(type = 'pick') picks, SUM(type = 'fight') fights, SUM(type = 'bracket') brackets FROM events WHERE host = 0 AND ${D} >= ? AND ${D} < ?`, all ? '9999' : before, from],
+  const list = { daily: [`SELECT ${D} day, COUNT(DISTINCT visitor) visitors, SUM(type = 'pick') picks, SUM(type = 'fight') fights, SUM(type = 'bracket') brackets, COUNT(DISTINCT CASE WHEN type = 'fight' THEN visitor END) finishers FROM events WHERE host = 0 AND ${D} >= ? GROUP BY 1`, from],
+    previous: [`SELECT COUNT(DISTINCT ${D} || visitor) visitors, SUM(type = 'pick') picks, SUM(type = 'fight') fights, SUM(type = 'bracket') brackets, COUNT(DISTINCT CASE WHEN type = 'fight' THEN ${D} || visitor END) finishers FROM events WHERE host = 0 AND ${D} >= ? AND ${D} < ?`, all ? '9999' : before, from],
     picks: [`SELECT a, b, COUNT(*) n FROM events WHERE host = 0 AND ${D} >= ? AND type = 'pick' GROUP BY a, b`, from], hours: [`SELECT CAST(strftime('%H', at, '${gap} minutes') AS INTEGER) k, COUNT(*) n FROM events WHERE host = 0 AND ${D} >= ? AND type IN ('visit', 'pick') GROUP BY 1`, from],
     sources: top('source'), countries: top('country'), devices: top('device'), people: [PEOPLE],
     bots: [`SELECT COUNT(DISTINCT ${D} || visitor) n FROM events WHERE host = 1 AND ${D} >= ?`, from],
