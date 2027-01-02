@@ -21,7 +21,7 @@ body:has(#said[data-wait]):has(#page:empty) main > section { display: none; }  /
 #google { min-height: 44px; }
 </style></head><body><header><div><div><p><a href="../">Let the Bots Fight</a></p><h1 id="title">Your account</h1></div><button id="out" hidden>Log out</button></div></header>
 <main><p id="said" role="status" data-wait>One moment…</p><div id="page"></div><section><p><a href="../privacy/">Privacy</a> · <a href="../terms/">Terms of use</a></p></section></main>
-<script src="../nav.js" data-root="../"></script>
+<script src="../nav.js?v=6f65dfe2" data-root="../"></script>
 <script type="module">
 const $ = id => document.getElementById(id), NAMES = { gpt: 'GPT', claude: 'Claude', gemini: 'Gemini', grok: 'Grok', deepseek: 'DeepSeek' }, team = s => (s ?? '').split('+').map(x => NAMES[x] ?? x).join(' + ');
 const h = (t, a = {}, ...k) => { const e = document.createElement(t); for (const [n, v] of Object.entries(a)) n.startsWith('on') ? e.addEventListener(n.slice(2), v) : n in e ? e[n] = v : e.setAttribute(n, v); e.append(...k.flat(9).filter(x => x != null && x !== false)); return e; };
